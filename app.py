@@ -1,7 +1,10 @@
 import csv
 import json
+import logging
+import os
 import re
 import string
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -12,15 +15,22 @@ app = Flask(__name__)
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = BASE_DIR / "model" / "saved" / "spam_model.joblib"
 METRICS_PATH = BASE_DIR / "model" / "saved" / "evaluation_metrics.json"
-HISTORY_PATH = BASE_DIR / "prediction_history.csv"
+HISTORY_PATH = (Path(tempfile.gettempdir()) / "spam_guard_prediction_history.csv"
+                if os.environ.get("VERCEL") == "1"
+                else BASE_DIR / "prediction_history.csv")
 model = joblib.load(MODEL_PATH)
 with METRICS_PATH.open(encoding="utf-8") as file:
     evaluation_metrics = json.load(file)
 SPAM_THRESHOLD = evaluation_metrics.get("spam_threshold", 0.5)
 
-if not HISTORY_PATH.exists():
-    with HISTORY_PATH.open("w", newline="", encoding="utf-8") as file:
-        csv.writer(file).writerow(["Date & Time", "Message", "Prediction"])
+def ensure_history_file():
+    """Create history storage on demand; Vercel's function bundle is read-only."""
+    HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with HISTORY_PATH.open("x", newline="", encoding="utf-8") as file:
+            csv.writer(file).writerow(["Date & Time", "Message", "Prediction"])
+    except FileExistsError:
+        pass
 
 
 def clean_message(message):
@@ -78,8 +88,13 @@ def home():
 
 
 def read_history():
-    with HISTORY_PATH.open("r", newline="", encoding="utf-8") as file:
-        return list(csv.DictReader(file))
+    try:
+        ensure_history_file()
+        with HISTORY_PATH.open("r", newline="", encoding="utf-8") as file:
+            return list(csv.DictReader(file))
+    except OSError:
+        logging.exception("Could not read prediction history")
+        return []
 
 
 @app.route("/metrics")
@@ -129,8 +144,13 @@ def predict():
     if review_required:
         reasons.insert(0, "This account-related link could be legitimate or deceptive; verify it in the official app or website.")
         reasons = reasons[:4]
-    with HISTORY_PATH.open("a", newline="", encoding="utf-8") as file:
-        csv.writer(file).writerow([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), message, prediction])
+    try:
+        ensure_history_file()
+        with HISTORY_PATH.open("a", newline="", encoding="utf-8") as file:
+            csv.writer(file).writerow([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), message, prediction])
+    except OSError:
+        # Classification should still work when ephemeral history storage is unavailable.
+        logging.exception("Could not save prediction history")
     return jsonify(message=message, prediction=prediction,
                    confidence=round(confidence * 100, 2), spam_probability=round(spam_score * 100, 2),
                    reasons=reasons)
@@ -148,3 +168,4 @@ def history():
 
 if __name__ == "__main__":
     app.run(debug=True)
+
