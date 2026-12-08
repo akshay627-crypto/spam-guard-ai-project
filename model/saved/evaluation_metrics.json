@@ -1,0 +1,23 @@
+{
+    "model": "Word + character TF-IDF Logistic Regression",
+    "accuracy": 0.9834307992202729,
+    "precision": 0.9823008849557522,
+    "recall": 0.8809523809523809,
+    "f1_score": 0.9288702928870293,
+    "spam_threshold": 0.38,
+    "confusion_matrix": [
+        [
+            898,
+            2
+        ],
+        [
+            15,
+            111
+        ]
+    ],
+    "labels": [
+        "Ham",
+        "Spam"
+    ],
+    "test_samples": 1026
+}
